@@ -43,6 +43,7 @@ Json::Value selectSlot(mongocxx::database db,mongocxx::client_session* s,const s
 Json::Value publicAppointment(mongocxx::database db,Json::Value a,const std::string& viewer) {
     Json::Value result;
     for(const auto* f:{"status","mode","alias","startAt","revision","location","expertId","createdAt"})result[f]=a[f];
+    if(a["status"]=="proposed" && a.isMember("previousStartAt"))result["previousStartAt"]=a["previousStartAt"];
     result["id"]=a["_id"];result["durationMinutes"]=30;
     auto p=find(db["expert_profiles"],objectId(a["expertId"].asString()));
     result["expertName"]=p.isNull() ? "Professional unavailable" : p["name"];
@@ -138,6 +139,7 @@ void WorkflowController::appointmentAction(const drogon::HttpRequestPtr& req,Cal
             else if(action=="propose") {
                 verified(db,who,s);const auto slotId=text(b,"slotId",1,100);
                 auto slot=selectSlot(db,s,slotId,a["expertId"].asString(),a["mode"].asString());
+                a["previousStartAt"]=a["startAt"];
                 release(db,s,id);a["startAt"]=slot["startAt"];a["slotId"]=slotId;
                 a["sourceTimeZone"]=slot.get("timeZone","UTC");
                 a["location"]=a["mode"]=="in_person" ? slot["location"] : Json::Value("");
@@ -156,7 +158,11 @@ void WorkflowController::rtcConfig(const drogon::HttpRequestPtr& req,Callback&& 
         const auto host=env("TURN_URL"),secret=env("TURN_SECRET");
         result["relayAvailable"]=!host.empty() && !secret.empty();
         if(result["relayAvailable"].asBool()) {
-            const std::string username=std::to_string(static_cast<long long>(now()+3600))+":"+drogon::utils::getUuid();
+            // Turnix expects an expiry-only username. Keep the existing coturn format elsewhere.
+            static const std::regex turnixHost(R"(^turns?:[a-z0-9-]+\.turnix\.io(?::[0-9]+)?(?:\?transport=(?:udp|tcp))?$)",
+                                               std::regex_constants::icase);
+            std::string username=std::to_string(static_cast<long long>(now()+3600));
+            if(!std::regex_match(host,turnixHost)) username+=":"+drogon::utils::getUuid();
             unsigned char digest[EVP_MAX_MD_SIZE];unsigned int length=0;
             HMAC(EVP_sha1(),secret.data(),static_cast<int>(secret.size()),reinterpret_cast<const unsigned char*>(username.data()),username.size(),digest,&length);
             const auto encodedLength=4*((length+2)/3);
