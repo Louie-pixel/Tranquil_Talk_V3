@@ -36,7 +36,7 @@ On Linux/macOS, copy `.env.example` to `.env`, replace `JWT_SECRET` with a rando
 - Verified expert articles, administrator-managed community events and a reflection space held only in the open page.
 - Password-confirmed account deletion and private reports reviewed by administrators. Clinic/event management uses role/owner checks, transactions and revision conflicts.
 
-The first page is sign-in, signup has its own page, and a successful login opens Home. Explore provides the other pages. Public clinic, profile and invitation links remain accessible.
+The first page is sign-in, signup has its own page, and a successful login opens Home. The section tabs provide direct access to the other pages. Public clinic, profile and invitation links remain accessible.
 
 ## Administrator setup
 
