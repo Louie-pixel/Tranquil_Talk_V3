@@ -14,11 +14,54 @@ inline bool localMailbox(){
 }
 inline bool ready() {return mode()=="outbox" || (mode()=="mailpit" && localMailbox()) ||
     (mode()=="resend" && !workflow::env("RESEND_API_KEY").empty() && !workflow::env("MAIL_FROM").empty());}
+inline std::string configuredBaseUrl() {
+    const auto url = workflow::env("APP_BASE_URL");
+    if (url.empty() || url.back() == '/') return {};
+    if (experts::httpsUrl(url)) return url;
+    static const std::regex localOrigin(R"(^http://(localhost|127\.0\.0\.1):[0-9]{1,5}$)");
+    if (workflow::env("APP_ENV") != "production" && std::regex_match(url, localOrigin)) return url;
+    return {};
+}
 inline std::string baseUrl() {
-    auto url=workflow::env("APP_BASE_URL");
-    workflow::ensure(!url.empty() && url.back()!='/' && (experts::httpsUrl(url) ||
-        (workflow::env("APP_ENV")!="production" && std::regex_match(url,std::regex(R"(^http://(localhost|127\.0\.0\.1):[0-9]{1,5}$)")))),"Configure APP_BASE_URL before sending account emails.",drogon::k503ServiceUnavailable);
+    const auto url = configuredBaseUrl();
+    workflow::ensure(!url.empty(), "Configure APP_BASE_URL before sending account emails.", drogon::k503ServiceUnavailable);
     return url;
+}
+inline void queueAccountLink(mongocxx::database db, mongocxx::client_session& session,
+                             const std::string& userId, const std::string& email, int version,
+                             const std::string& purpose, const std::string& origin) {
+    constexpr int lifetime = 30 * 60;
+    constexpr int resendDelay = 60;
+    const auto issuedAt = workflow::now();
+    const auto actionKey = workflow::key(userId + ":" + purpose);
+    const auto previous = workflow::find(db["account_actions"], actionKey, &session);
+    if (!previous.isNull() && previous.get("version", 0).asInt() == version) {
+        const auto lastIssued = previous["expiresAt"].asDouble() - lifetime;
+        if (issuedAt < lastIssued + resendDelay) return;
+    }
+
+    const auto token = drogon::utils::getUuid() + drogon::utils::getUuid();
+    auto action = actionKey;
+    action["userId"] = userId;
+    action["purpose"] = purpose;
+    action["hash"] = workflow::hash(token);
+    action["expiresAt"] = issuedAt + lifetime;
+    action["version"] = version;
+    workflow::replace(db["account_actions"], actionKey, action, &session, true);
+
+    Json::Value recipient;
+    recipient["userId"] = userId;
+    recipient["purpose"] = purpose;
+    workflow::erase(db["mail_outbox"], recipient, &session);
+    auto mail = recipient;
+    mail["_id"] = drogon::utils::getUuid();
+    mail["to"] = email;
+    mail["url"] = origin + "/#account/" + purpose + "/" + token;
+    mail["createdAt"] = issuedAt;
+    mail["expiresAt"] = action["expiresAt"];
+    mail["nextAttempt"] = issuedAt;
+    mail["state"] = "pending";
+    workflow::insert(db["mail_outbox"], mail, &session);
 }
 inline std::thread start(std::atomic<bool>& running) {
     return std::thread([&running]{

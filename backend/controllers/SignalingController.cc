@@ -2,6 +2,7 @@
 #include "../utils/Auth.h"
 #include "../utils/Workflow.h"
 #include "../utils/BookingRules.h"
+#include "../utils/RtcConfig.h"
 #include <json/json.h>
 #include <memory>
 
@@ -92,6 +93,12 @@ void SignalingController::handleNewMessage(const WebSocketConnectionPtr& conn, s
             const auto identity = access.identity;
             const auto expires = jwt::decode(token).get_expires_at();
             if (identity.role != "participant") throw std::invalid_argument("Invalid ticket");
+            Json::Value joined;
+            joined["type"] = "joined";
+            joined["roomId"] = identity.id;
+            if (access.userId.empty()) {
+                joined["rtcConfig"] = rtc::configuration(std::chrono::system_clock::to_time_t(expires));
+            }
             {
                 std::lock_guard<std::mutex> lock(roomMutex_);
                 for(const auto& member:members_) {
@@ -102,14 +109,11 @@ void SignalingController::handleNewMessage(const WebSocketConnectionPtr& conn, s
                 if (!rooms_.join(identity.id, conn)) { reject(conn, "Room is full or unavailable"); return; }
                 members_[conn] = {identity.id, expires,token,access.userId,access.label,access.mode};
                 peers = rooms_.peers(identity.id, conn);
-            }
-            Json::Value joined; joined["type"] = "joined";
-            joined["roomId"] = identity.id; joined["peers"] = static_cast<int>(peers.size());
-            {
-                std::lock_guard<std::mutex> lock(roomMutex_);
+                joined["peers"] = static_cast<int>(peers.size());
                 for(const auto& peer:peers)joined["peerLabel"]=members_.at(peer).label;
+                // Queue admission before another participant can send an offer to this socket.
+                send(conn, joined);
             }
-            send(conn, joined);
             Json::Value ready; ready["type"] = "peer_joined";
             ready["peerLabel"]=access.label;
             for (const auto& peer : peers) send(peer, ready);

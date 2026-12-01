@@ -36,15 +36,31 @@ void UserController::registerUser(const drogon::HttpRequestPtr& req,
     }
     try {
         auto client = DatabaseManager::getInstance().getConnection();
-        auto users = client->database("tranquil_talk").collection("users");
+        auto db = client->database("tranquil_talk");
+        auto users = db["users"];
+        const bsoncxx::oid userId;
         // The unique email index also handles concurrent registrations.
-        auto newUser = document{} << "email" << email
+        auto newUser = document{} << "_id" << userId << "email" << email
             << "emailVerified" << false << "sessionVersion" << 0
             << "disabled" << false << "deleted" << false
             << "password" << BCrypt::generateHash(password, 12)
             << "role" << (role == "expert" ? "expert_pending" : "patient") << finalize;
-        users.insert_one(newUser.view());
+        const auto origin = mail::ready() ? mail::configuredBaseUrl() : std::string{};
         Json::Value result;
+        result["verificationEmailStatus"] = "unavailable";
+        if (origin.empty()) {
+            users.insert_one(newUser.view());
+        } else {
+            const auto mode = mail::mode();
+            if (mode == "mailpit") result["verificationEmailStatus"] = "local_inbox";
+            else if (mode == "outbox") result["verificationEmailStatus"] = "outbox_only";
+            else result["verificationEmailStatus"] = "queued";
+            auto session = client->start_session();
+            session.with_transaction([&](mongocxx::client_session* s) {
+                users.insert_one(*s, newUser.view());
+                mail::queueAccountLink(db, *s, userId.to_string(), email, 0, "verify", origin);
+            });
+        }
         result["message"] = role == "expert" ? "Account created. Expert verification is pending." : "Account created. Please sign in.";
         auto response = drogon::HttpResponse::newHttpJsonResponse(result);
         response->setStatusCode(drogon::k201Created);
