@@ -1,6 +1,6 @@
 "use strict";
 const $ = id => document.getElementById(id);
-let account = null, call = null, socket = null, creating = false, previewExploring = false, backendMode = "unknown";
+let account = null, call = null, socket = null, joinTimeout = null, previewExploring = false, backendMode = "unknown";
 const api = async (path, {method = "GET", body, authenticated = false} = {}) => {
     const headers = {};
     if (body) headers["Content-Type"] = "application/json";
@@ -77,7 +77,17 @@ $("signup-form").addEventListener("submit",async event=>{
         const data=await api("/register",{method:"POST",body:values});
         if(typeof data.message!=="string")throw new Error("Account creation is not available in this preview.");
         $("auth-form").elements.email.value=values.email;form.reset();location.hash="signin";
-        status("auth-status","Your account is ready. Sign in to continue, then verify your email from Account.");
+        let nextStep = "Sign in and request a verification link from Account.";
+        if (data.verificationEmailStatus === "queued") {
+            nextStep = "Check your inbox or spam folder for your verification link. You can request another from Account after signing in.";
+        } else if (data.verificationEmailStatus === "local_inbox") {
+            nextStep = "Open the local test inbox for your verification link.";
+        } else if (data.verificationEmailStatus === "outbox_only") {
+            nextStep = "Your verification link is stored in the test outbox. This test environment has email delivery turned off.";
+        } else if (data.verificationEmailStatus === "unavailable") {
+            nextStep = "Email verification is temporarily unavailable. Sign in and request a link from Account later.";
+        }
+        status("auth-status", "Your account is ready. " + nextStep);
     }catch(error){status("signup-status",error.message,true);}finally{button.disabled=false;}
 });
 $("preview-interface").addEventListener("click",()=>{previewExploring=true;location.hash="home";});
@@ -116,67 +126,86 @@ function ticketFrom(value) {
 function send(type, payload = {}) {
     if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify({type, ...payload}));
 }
-function endCall(notify = true, message = "Conversation ended. Your microphone and camera are off.") {
+function endCall(notify = true, message = "Conversation ended. Your microphone and camera are off.", isError = false) {
+    clearTimeout(joinTimeout);
+    joinTimeout = null;
     if (notify) send("hangup");
     if (socket) {
-        socket.onmessage = null; socket.onclose = null; socket.onerror = null;
+        socket.onopen = null; socket.onmessage = null; socket.onclose = null; socket.onerror = null;
         socket.close(); socket = null;
     }
     call?.end(); call = null;
     $("call-panel").hidden = true; $("join-form").querySelector("button").disabled = false;
-    status("join-status", message);
+    status("join-status", message, isError);
 }
-$("join-form").addEventListener("submit", async event => {
+$("join-form").addEventListener("submit", event => {
     event.preventDefault();
-    if (creating || call) return;
-    creating = true;
-    const button = event.currentTarget.querySelector("button"); button.disabled = true;
+    if (socket) return;
+    event.currentTarget.querySelector("button").disabled = true;
     const mode = document.querySelector('[name="mode"]:checked').value;
     try {
         const ticket = ticketFrom($("ticket").value);
         if (!/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(ticket) || ticket.length > 4096)
             throw new Error("Paste a valid invitation link or ticket.");
-        status("join-status", "Preparing your devices…");
+        status("join-status", "");
+        status("call-status", "Checking your invitation…");
         $("call-panel").hidden = false;
+        $("mute").disabled = true; $("camera").disabled = true;
         $("mute").textContent = "Mute microphone";
         $("camera").textContent = "Turn camera off"; $("camera").hidden = mode === "audio";
-        call = new TranquilCall({send, status: message => status("call-status", message),
-            localVideo: $("local-video"), remoteVideo: $("remote-video")});
-        const activeCall = call;
-        await activeCall.prepare(mode);
-        if (call !== activeCall) return;
+
         const activeSocket = new WebSocket((location.protocol === "https:" ? "wss://" : "ws://") + location.host + "/rtc/signal");
         socket = activeSocket;
-        const timeout = setTimeout(() => {
-            if (socket === activeSocket) endCall(false, "Room connection timed out. Please try again.");
-        }, 10000);
+        const fail = message => {
+            if (socket === activeSocket) endCall(false, message, true);
+        };
+        joinTimeout = setTimeout(() => fail("Room connection timed out. Please try again."), 10000);
         activeSocket.onopen = () => send("join", {ticket});
-        // Serialize signaling so early ICE and SDP cannot race each other.
+        // Offers and candidates wait for device preparation. Leaving takes effect immediately.
         let queue = Promise.resolve();
         activeSocket.onmessage = event => {
+            if (socket !== activeSocket) return;
+            let data;
+            try { data = JSON.parse(event.data); }
+            catch { fail("The room sent an unreadable response. Please try again."); return; }
+            if (data.type === "error") { fail(data.error || "The invitation could not be accepted."); return; }
+            if (data.type === "peer_left" || data.type === "hangup") {
+                endCall(false, "The other participant left. Your microphone and camera are off.");
+                return;
+            }
             queue = queue.then(async () => {
                 if (socket !== activeSocket) return;
-                const data = JSON.parse(event.data);
-                if (data.type === "error") throw new Error(data.error);
                 if (data.type === "joined") {
-                    clearTimeout(timeout);
-                    status("join-status", "");
+                    clearTimeout(joinTimeout);
+                    if (call) return;
+                    const config = data.rtcConfig;
+                    if (!Array.isArray(config?.iceServers) || !config.iceServers.length || !["relay", "all"].includes(config.iceTransportPolicy))
+                        throw new Error("Call settings are unavailable. Refresh the page and try again.");
+                    status("call-status", mode === "audio" ? "Allow microphone access to join." : "Allow microphone and camera access to join.");
+                    const activeCall = new TranquilCall({
+                        send, status: message => status("call-status", message),
+                        localVideo: $("local-video"), remoteVideo: $("remote-video"),
+                        iceServers: config.iceServers, iceTransportPolicy: config.iceTransportPolicy
+                    });
+                    call = activeCall;
+                    await activeCall.prepare(mode);
+                    if (socket !== activeSocket) return;
+                    $("mute").disabled = false; $("camera").disabled = false;
                     status("call-status", data.peers ? "Connecting…" : "Waiting for the other participant…");
                     if (data.peers) await activeCall.offer();
-                } else if (data.type === "peer_left" || data.type === "hangup") {
-                    endCall(false, "The other participant left. Your microphone and camera are off.");
-                } else if (["offer", "answer", "ice_candidate"].includes(data.type)) {
-                    await activeCall.receive(data.type, data);
+                } else if (call && ["offer", "answer", "ice_candidate"].includes(data.type)) {
+                    await call.receive(data.type, data);
                 }
             }).catch(error => {
-                clearTimeout(timeout);
-                if (socket === activeSocket) endCall(false, error.message || "The call could not connect.");
+                const devices = mode === "audio" ? "your microphone" : "your microphone and camera";
+                fail(error.name === "NotAllowedError"
+                    ? "Allow access to " + devices + " in your browser’s site settings, then enter the conversation again."
+                    : error.message || "The call could not connect.");
             });
         };
-        activeSocket.onerror = () => { clearTimeout(timeout); if (socket === activeSocket) endCall(false, "Couldn’t connect to the room. Please try again."); };
-        activeSocket.onclose = () => { clearTimeout(timeout); if (socket === activeSocket) endCall(false, "Room closed or expired. Your devices are off."); };
-    } catch (error) { endCall(false, error.message || "Device access was denied. Please try again."); }
-    finally { creating = false; if (!call) button.disabled = false; }
+        activeSocket.onerror = () => fail("Couldn’t connect to the room. Please try again.");
+        activeSocket.onclose = () => fail("Room closed or expired. Your devices are off.");
+    } catch (error) { endCall(false, error.message || "The room could not be opened.", true); }
 });
 $("hangup").addEventListener("click", () => endCall());
 $("mute").addEventListener("click", () => {

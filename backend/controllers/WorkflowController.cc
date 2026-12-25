@@ -3,6 +3,7 @@
 #include "../utils/BookingRules.h"
 #include "../utils/RateLimit.h"
 #include "../utils/AppointmentMail.h"
+#include "../utils/RtcConfig.h"
 #include <cmath>
 using namespace workflow;
 namespace {
@@ -154,23 +155,8 @@ void WorkflowController::appointmentAction(const drogon::HttpRequestPtr& req,Cal
 }
 void WorkflowController::rtcConfig(const drogon::HttpRequestPtr& req,Callback&& cb) {
     respond(std::move(cb),[&]{
-        auth::require(req);Json::Value result;result["iceServers"]=Json::Value(Json::arrayValue);
-        const auto host=env("TURN_URL"),secret=env("TURN_SECRET");
-        result["relayAvailable"]=!host.empty() && !secret.empty();
-        if(result["relayAvailable"].asBool()) {
-            // Turnix expects an expiry-only username. Keep the existing coturn format elsewhere.
-            static const std::regex turnixHost(R"(^turns?:[a-z0-9-]+\.turnix\.io(?::[0-9]+)?(?:\?transport=(?:udp|tcp))?$)",
-                                               std::regex_constants::icase);
-            std::string username=std::to_string(static_cast<long long>(now()+3600));
-            if(!std::regex_match(host,turnixHost)) username+=":"+drogon::utils::getUuid();
-            unsigned char digest[EVP_MAX_MD_SIZE];unsigned int length=0;
-            HMAC(EVP_sha1(),secret.data(),static_cast<int>(secret.size()),reinterpret_cast<const unsigned char*>(username.data()),username.size(),digest,&length);
-            const auto encodedLength=4*((length+2)/3);
-            std::string credential(encodedLength+1,'\0');EVP_EncodeBlock(reinterpret_cast<unsigned char*>(&credential[0]),digest,static_cast<int>(length));credential.resize(encodedLength);
-            Json::Value turn;turn["urls"]=host;turn["username"]=username;turn["credential"]=credential;result["iceServers"].append(turn);
-            result["iceTransportPolicy"]="relay";
-        } else {Json::Value stun;stun["urls"]="stun:stun.l.google.com:19302";result["iceServers"].append(stun);result["iceTransportPolicy"]="all";}
-        return result;
+        auth::require(req);
+        return rtc::configuration(std::time(nullptr) + 3600);
     });
 }
 
