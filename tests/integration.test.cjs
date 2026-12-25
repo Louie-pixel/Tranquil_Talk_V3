@@ -24,13 +24,18 @@ test("real backend: authentication, public resources, room capabilities and sign
     const email = "integration-" + Date.now() + "@example.com";
     const password = "a-strong-test-password";
     assert.equal((await request("/api/register","POST",{email,password,role:"admin"})).status,400);
-    assert.equal((await request("/api/register","POST",{email,password,role:"expert"})).status,201);
+    const signup = await request("/api/register","POST",{email,password,role:"expert"});
+    assert.equal(signup.status,201);
+    const registration = await signup.json();
+    assert.ok(["queued", "local_inbox", "outbox_only", "unavailable"].includes(registration.verificationEmailStatus));
     assert.equal((await request("/api/register","POST",{email:email.toUpperCase(),password,role:"expert"})).status,409);
     assert.equal((await request("/api/login","POST",{email,password:"wrong"})).status,401);
     const login = await request("/api/login","POST",{email:email.toUpperCase(),password});
     assert.equal(login.status,200);
     const account = await login.json();
     assert.equal(account.role,"expert_pending");
+    const me = await (await request("/api/me", "GET", undefined, account.token)).json();
+    if (!me.emailConfigured) assert.equal(registration.verificationEmailStatus, "unavailable");
     const claims = JSON.parse(Buffer.from(account.token.split(".")[1],"base64url"));
     assert(claims.exp > claims.iat && claims.exp - claims.iat === 3600);
     assert.equal(claims.email,undefined);
@@ -103,7 +108,9 @@ test("real backend: authentication, public resources, room capabilities and sign
         assert.equal((await b.next("joined")).peers,1);
         await a.next("peer_joined");
         intruder.send({type:"join",ticket:rooms[0].ticket});
-        assert.match((await intruder.next("error")).error,/full/);
+        const fullRoom = await intruder.next("error");
+        assert.match(fullRoom.error, /full/);
+        assert.equal(fullRoom.rtcConfig, undefined);
         a.send({type:"join",ticket:rooms[0].ticket});
         assert.equal((await a.next("joined")).peers,1);
         // Duplicate join does not occupy a third slot or forward twice.

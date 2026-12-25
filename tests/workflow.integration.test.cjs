@@ -13,7 +13,10 @@ async function api(path,token,body,method=body ? "POST" : "GET"){
 test("transactional booking, participant-only rooms, account actions and moderation",{skip:!mongo,timeout:90000},async()=>{
     async function user(label,role="patient"){
         const email=label+"-"+Date.now()+"@example.com";
-        assert.equal((await api("/register",null,{email,password,role})).status,201);
+        const registered = await api("/register", null, {email, password, role});
+        assert.equal(registered.status, 201);
+        assert.equal(registered.data.verificationEmailStatus, "outbox_only");
+        assert.equal(registered.data.url, undefined);
         const r=await api("/login",null,{email,password});assert.equal(r.status,200);return {...r.data,email};
     }
     const p1=await user("booking-patient-one"),p2=await user("booking-patient-two"),e1=await user("booking-expert-one","expert"),e2=await user("booking-expert-two","expert");
@@ -28,12 +31,25 @@ test("transactional booking, participant-only rooms, account actions and moderat
     const slots=(await api("/availability/"+e1.id)).data.items;
     const request={expertId:e1.id,slotId:slots[0].id,mode:"audio",alias:"Quiet River"};
     assert.equal((await api("/appointments",p1.token,request)).status,403,"unverified email cannot book");
-    assert.equal((await api("/account/request-verification",p1.token,{})).status,200);
-    const email=database(`return d.mail_outbox.findOne({userId:${JSON.stringify(p1.id)},purpose:'verify'});`);
-    assert.ok(email && email.url.includes("/#account/verify/"));const token=email.url.split("/").at(-1);
+    const verificationMessages = userId => database(`return d.mail_outbox.find({userId:${JSON.stringify(userId)},purpose:'verify'}).toArray();`);
+    const initial = verificationMessages(p1.id);
+    assert.equal(initial.length, 1, "signup queues one verification message");
+    assert.ok(initial[0].url.includes("/#account/verify/"));
+    assert.equal((await api("/account/request-verification", p1.token, {})).status, 200);
+    const repeated = verificationMessages(p1.id);
+    assert.equal(repeated.length, 1);
+    assert.equal(repeated[0]._id, initial[0]._id, "an immediate resend preserves the original email");
+    const token = initial[0].url.split("/").at(-1);
     assert.equal((await api("/account/verify",null,{token})).status,200);
     assert.equal((await api("/account/verify",null,{token})).status,400,"verification link is single-use");
-    database(`d.users.updateOne({_id:ObjectId(${JSON.stringify(p2.id)})},{$set:{emailVerified:true}});`);
+    const original = verificationMessages(p2.id)[0];
+    database(`d.account_actions.updateOne({userId:${JSON.stringify(p2.id)},purpose:'verify'},{$inc:{expiresAt:-90}});`);
+    assert.equal((await api("/account/request-verification", p2.token, {})).status, 200);
+    const resent = verificationMessages(p2.id);
+    assert.equal(resent.length, 1);
+    assert.notEqual(resent[0]._id, original._id, "resend after the cooldown replaces the queued email");
+    const newToken = resent[0].url.split("/").at(-1);
+    assert.equal((await api("/account/verify", null, {token:newToken})).status, 200);
     const competing=await Promise.all([p1,p2].map(p=>api("/appointments",p.token,request)));
     assert.deepEqual(competing.map(r=>r.status).sort(),[200,409],"one winner for simultaneous requests");
     const winner=competing[0].status===200 ? p1 : p2,other=winner===p1 ? p2 : p1;
@@ -57,13 +73,26 @@ test("transactional booking, participant-only rooms, account actions and moderat
     const joined=await api(`/appointments/${a.id}/join`,winner.token,{});assert.equal(joined.status,200);
     const claims=JSON.parse(Buffer.from(joined.data.ticket.split('.')[1],'base64url'));
     assert.equal(claims.aud,"tranquil-appointment");assert.equal(claims.userId,winner.id);assert.ok(!JSON.stringify(claims).includes(winner.email));
-    async function socketJoin(accessToken){
+    async function socketJoin(accessToken, ticket = joined.data.ticket){
         const ws=new WebSocket(base.replace("http","ws")+"/rtc/signal");
-        const result=await new Promise((resolve,reject)=>{const timeout=setTimeout(()=>reject(new Error("WebSocket timeout")),8000);ws.onopen=()=>ws.send(JSON.stringify({type:"join",ticket:joined.data.ticket,...(accessToken ? {accessToken} : {})}));ws.onmessage=e=>{clearTimeout(timeout);resolve(JSON.parse(e.data));};ws.onerror=reject;});ws.close();return result;
+        const result=await new Promise((resolve,reject)=>{const timeout=setTimeout(()=>reject(new Error("WebSocket timeout")),8000);ws.onopen=()=>ws.send(JSON.stringify({type:"join",ticket,...(accessToken ? {accessToken} : {})}));ws.onmessage=e=>{clearTimeout(timeout);resolve(JSON.parse(e.data));};ws.onerror=reject;});ws.close();return result;
     }
     assert.equal((await socketJoin()).type,"error","forwarded ticket alone cannot enter");
     assert.equal((await socketJoin(other.token)).type,"error","nonparticipant token cannot enter");
     assert.equal((await socketJoin(winner.token)).type,"joined");
+    const room = await api("/sessions", winner.token, {});
+    assert.equal(room.status, 201);
+    const invitation = await socketJoin(undefined, room.data.ticket);
+    assert.equal(invitation.type, "joined");
+    const relay = invitation.rtcConfig;
+    assert.equal(relay.iceTransportPolicy, "relay");
+    assert.equal(relay.relayAvailable, true);
+    const appointmentConfig = (await api("/rtc-config", winner.token)).data;
+    const server = relay.iceServers[0];
+    assert.equal(server.urls, appointmentConfig.iceServers[0].urls);
+    const roomExpiry = JSON.parse(Buffer.from(room.data.ticket.split(".")[1], "base64url")).exp;
+    assert.equal(Number(server.username.split(":")[0]), roomExpiry);
+    assert.ok(server.credential && !JSON.stringify(relay).includes("ci-test-turn-secret"));
     database(`d.appointments.updateOne({_id:${JSON.stringify(a.id)}},{$set:{startAt:${a.startAt}}});`);
     assert.equal((await api(`/appointments/${a.id}/cancel`,winner.token,{revision:a.revision})).status,200);
     assert.equal((await api(`/appointments/${a.id}/join`,winner.token,{})).status,403);

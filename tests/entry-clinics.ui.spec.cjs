@@ -6,11 +6,11 @@ test.beforeEach(async({page})=>{
     await page.route("**/api/login",r=>r.fulfill({json:{token:"fixture.token.signature",id:"patient-id",role:"patient",expiresIn:3600}}));
 });
 test("root opens sign-in, signup is a separate page, and login opens home with persistent section links",async({page})=>{
-    let registration;await page.route("**/api/register",r=>{registration=r.request().postDataJSON();return r.fulfill({status:201,json:{message:"Account created"}});});
+    let registration;await page.route("**/api/register",r=>{registration=r.request().postDataJSON();return r.fulfill({status:201,json:{message:"Account created",verificationEmailStatus:"queued"}});});
     await page.goto("/");await expect(page.locator("#signin")).toBeVisible();await expect(page.locator("#home")).toBeHidden();
     await page.locator("#switch-auth").click();await expect(page.locator("#signup")).toBeVisible();await expect(page.locator("#signin")).toBeHidden();
     await page.locator('#signup-form [name="email"]').fill("new@example.com");await page.locator("#signup-password").fill("private-fixture-password");await page.locator("#signup-submit").click();
-    await expect(page.locator("#signin")).toBeVisible();await expect(page.locator("#auth-status")).toContainText("Your account is ready");expect(registration.role).toBe("patient");
+    await expect(page.locator("#signin")).toBeVisible();await expect(page.locator("#auth-status")).toContainText("Check your inbox");expect(registration.role).toBe("patient");
     await page.locator("#password").fill("private-fixture-password");await page.locator("#auth-submit").click();await expect(page.locator("#home")).toBeVisible();
     const tabs=page.getByRole("navigation",{name:"Main navigation"});
     await expect(tabs.getByRole("link",{name:"Home",exact:true})).toHaveAttribute("aria-current","page");
@@ -19,6 +19,18 @@ test("root opens sign-in, signup is a separate page, and login opens home with p
     await expect(page.locator("#care")).toBeVisible();
     await expect(clinics).toHaveAttribute("aria-current","page");
     await expect(tabs.getByRole("link",{name:"Home",exact:true})).not.toHaveAttribute("aria-current","page");
+});
+test("signup explains how to verify later when mail is unavailable", async ({page}) => {
+    await page.route("**/api/register", route => route.fulfill({
+        status: 201, json: {message: "Account created", verificationEmailStatus: "unavailable"}
+    }));
+    await page.goto("/#signup");
+    await page.locator('#signup-form [name=email]').fill("offline-mail@example.com");
+    await page.locator("#signup-password").fill("private-fixture-password");
+    await page.locator("#signup-submit").click();
+    await expect(page.locator("#signin")).toBeVisible();
+    await expect(page.locator("#auth-status")).toContainText("request a link from Account later");
+    await expect(page.locator('#auth-form [name=email]')).toHaveValue("offline-mail@example.com");
 });
 test("location permission starts clinic search immediately and shows distance-sorted modern cards",async({page,context})=>{
     await context.grantPermissions(["geolocation"]);await context.setGeolocation({latitude:-25.75,longitude:28.23});let params;

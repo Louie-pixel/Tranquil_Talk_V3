@@ -14,11 +14,54 @@ inline bool localMailbox(){
 }
 inline bool ready() {return mode()=="outbox" || (mode()=="mailpit" && localMailbox()) ||
     (mode()=="resend" && !workflow::env("RESEND_API_KEY").empty() && !workflow::env("MAIL_FROM").empty());}
+inline std::string configuredBaseUrl() {
+    const auto url = workflow::env("APP_BASE_URL");
+    if (url.empty() || url.back() == '/') return {};
+    if (experts::httpsUrl(url)) return url;
+    static const std::regex localOrigin(R"(^http://(localhost|127\.0\.0\.1):[0-9]{1,5}$)");
+    if (workflow::env("APP_ENV") != "production" && std::regex_match(url, localOrigin)) return url;
+    return {};
+}
 inline std::string baseUrl() {
-    auto url=workflow::env("APP_BASE_URL");
-    workflow::ensure(!url.empty() && url.back()!='/' && (experts::httpsUrl(url) ||
-        (workflow::env("APP_ENV")!="production" && std::regex_match(url,std::regex(R"(^http://(localhost|127\.0\.0\.1):[0-9]{1,5}$)")))),"Configure APP_BASE_URL before sending account emails.",drogon::k503ServiceUnavailable);
+    const auto url = configuredBaseUrl();
+    workflow::ensure(!url.empty(), "Configure APP_BASE_URL before sending account emails.", drogon::k503ServiceUnavailable);
     return url;
+}
+inline void queueAccountLink(mongocxx::database db, mongocxx::client_session& session,
+                             const std::string& userId, const std::string& email, int version,
+                             const std::string& purpose, const std::string& origin) {
+    constexpr int lifetime = 30 * 60;
+    constexpr int resendDelay = 60;
+    const auto issuedAt = workflow::now();
+    const auto actionKey = workflow::key(userId + ":" + purpose);
+    const auto previous = workflow::find(db["account_actions"], actionKey, &session);
+    if (!previous.isNull() && previous.get("version", 0).asInt() == version) {
+        const auto lastIssued = previous["expiresAt"].asDouble() - lifetime;
+        if (issuedAt < lastIssued + resendDelay) return;
+    }
+
+    const auto token = drogon::utils::getUuid() + drogon::utils::getUuid();
+    auto action = actionKey;
+    action["userId"] = userId;
+    action["purpose"] = purpose;
+    action["hash"] = workflow::hash(token);
+    action["expiresAt"] = issuedAt + lifetime;
+    action["version"] = version;
+    workflow::replace(db["account_actions"], actionKey, action, &session, true);
+
+    Json::Value recipient;
+    recipient["userId"] = userId;
+    recipient["purpose"] = purpose;
+    workflow::erase(db["mail_outbox"], recipient, &session);
+    auto mail = recipient;
+    mail["_id"] = drogon::utils::getUuid();
+    mail["to"] = email;
+    mail["url"] = origin + "/#account/" + purpose + "/" + token;
+    mail["createdAt"] = issuedAt;
+    mail["expiresAt"] = action["expiresAt"];
+    mail["nextAttempt"] = issuedAt;
+    mail["state"] = "pending";
+    workflow::insert(db["mail_outbox"], mail, &session);
 }
 inline std::thread start(std::atomic<bool>& running) {
     return std::thread([&running]{
@@ -55,13 +98,23 @@ inline std::thread start(std::atomic<bool>& running) {
                         if(response.first==drogon::ReqResult::Ok && response.second && response.second->statusCode()>=200 && response.second->statusCode()<300)
                             workflow::erase(db["mail_outbox"],owned);
                         else {
+                            // Log status only. Provider responses can include recipient addresses.
+                            if(response.first==drogon::ReqResult::Ok && response.second) {
+                                LOG_WARN << "Mail provider returned HTTP "
+                                         << static_cast<int>(response.second->statusCode());
+                            } else {
+                                LOG_WARN << "Mail provider request failed (transport result "
+                                         << static_cast<int>(response.first) << ")";
+                            }
                             if(appointment){item.removeMember("to");item.removeMember("text");item.removeMember("subject");}
                             const auto attempts=item.get("attempts",1).asInt();item["nextAttempt"]=workflow::now()+std::min(3600,30*(1<<std::min(attempts,7)));
                             if(attempts>=8)item["state"]="failed";
                             item.removeMember("lease");item.removeMember("leaseUntil");workflow::replace(db["mail_outbox"],owned,item);
                         }
                     }
-                }catch(const std::exception&){ /* No credentials, addresses or action links in logs. Retry later. */ }
+                }catch(const std::exception&){
+                    LOG_WARN << "Mail worker could not process the outbox. It will retry.";
+                }
             }
             for(int i=0;i<50 && running;++i)std::this_thread::sleep_for(std::chrono::milliseconds(100));
         }

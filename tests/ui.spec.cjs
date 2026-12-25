@@ -38,6 +38,47 @@ test("sign-in gates rooms, expert publishing works, and sign-out returns to sign
     await page.getByRole("textbox",{name:"Article",exact:true}).fill("This is test-only article content with more than fifty characters.");await page.getByRole("button",{name:"Publish article"}).click();await expect(page.locator("#publish-status")).toHaveText("Article published.");
     await page.locator("#logout").click();await expect(page.locator("#signin")).toBeVisible();await expect(page.locator("#publish-form")).toBeHidden();
 });
+test("an invited guest can retry a rejected room and uses the admitted room's relay", async ({page}) => {
+    await page.addInitScript(() => {
+        window.mediaRequests = [];
+        navigator.mediaDevices.getUserMedia = async constraints => {
+            window.mediaRequests.push(constraints);
+            return new MediaStream();
+        };
+    });
+    let attempts = 0;
+    let admit;
+    await page.routeWebSocket("**/rtc/signal", socket => {
+        socket.onMessage(raw => {
+            if (JSON.parse(raw).type !== "join") return;
+            if (++attempts === 1) {
+                socket.send(JSON.stringify({type: "error", error: "Invitation is invalid or expired"}));
+                return;
+            }
+            admit = () => socket.send(JSON.stringify({type: "joined", peers: 0, rtcConfig: {
+                iceServers: [{urls: "turn:relay.test.invalid:3478", username: "test", credential: "fixture"}],
+                iceTransportPolicy: "relay", relayAvailable: true
+            }}));
+        });
+    });
+    await page.goto("/#invite=part.one.signature");
+    const enter = page.getByRole("button", {name: "Enter conversation"});
+    await enter.click();
+    await expect(page.locator("#join-status")).toHaveText("Invitation is invalid or expired");
+    await enter.click();
+    await expect.poll(() => attempts).toBe(2);
+    await expect(page.locator("#call-status")).toContainText("Checking your invitation");
+    expect(await page.evaluate(() => window.mediaRequests.length)).toBe(0);
+    admit();
+    await expect(page.locator("#call-status")).toContainText("Waiting for the other participant");
+    expect(await page.evaluate(() => window.mediaRequests)).toEqual([{audio: true, video: false}]);
+    const settings = await page.evaluate(() => call.peer.getConfiguration());
+    expect(settings.iceTransportPolicy).toBe("relay");
+    expect(settings.iceServers[0].urls).toContain("turn:relay.test.invalid:3478");
+    await page.getByRole("button", {name: "End conversation"}).click();
+    await expect(enter).toBeEnabled();
+});
+
 test("an invitation fragment is removed and never auto-starts media",async({page})=>{
     await page.goto("/#invite=part.one.signature");await expect(page.locator("#ticket")).toHaveValue("part.one.signature");await expect(page.locator("#call-panel")).toBeHidden();expect(new URL(page.url()).hash).toBe("#connect");
 });

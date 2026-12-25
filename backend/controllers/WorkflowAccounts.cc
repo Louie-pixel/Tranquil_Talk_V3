@@ -12,25 +12,24 @@ void WorkflowController::accountAction(const drogon::HttpRequestPtr& req,Callbac
         ensure(rate_limit::allow(client_address::key(req)+":account-action",10),"Please wait before trying again.",drogon::k429TooManyRequests);
         if(action=="request-verification" || action=="request-reset") {
             ensure(mail::ready(),"Email delivery is not configured. Contact the site operator.",drogon::k503ServiceUnavailable);
-            const auto base=mail::baseUrl();Json::Value u;
-            if(action=="request-verification") {auto who=auth::require(req);u=find(db["users"],objectId(who.id));}
-            else {auto email=validation::email(text(b,"email",3,254));ensure(validation::validEmail(email),"Enter a valid email.");Json::Value q;q["email"]=email;u=find(db["users"],q);}
-            const std::string purpose=action=="request-reset" ? "reset" : "verify";
-            if(!u.isNull() && !u.get("deleted",false).asBool() && !u.get("disabled",false).asBool() && !(purpose=="verify" && u["emailVerified"].asBool())) {
-                const auto id=u["_id"]["$oid"].asString();
-                // Per-account throttling prevents inbox flooding, including from a signed-in client.
-                if(rate_limit::allow(id+":mail:"+purpose,1)) {
-                    auto token=drogon::utils::getUuid()+drogon::utils::getUuid();
-                    Json::Value record=key(id+":"+purpose);record["userId"]=id;record["purpose"]=purpose;
-                    record["hash"]=hash(token);record["expiresAt"]=now()+1800;record["version"]=u.get("sessionVersion",0);
-                    Json::Value out=key(drogon::utils::getUuid());out["userId"]=id;out["to"]=u["email"];out["purpose"]=purpose;
-                    out["url"]=base+"/#account/"+purpose+"/"+token;out["createdAt"]=now();out["expiresAt"]=now()+1800;out["nextAttempt"]=now();out["state"]="pending";
-                    auto session=client->start_session();session.with_transaction([&](mongocxx::client_session* s){
-                        replace(db["account_actions"],key(id+":"+purpose),record,s,true);
-                        Json::Value q;q["userId"]=id;q["purpose"]=purpose;erase(db["mail_outbox"],q,s);insert(db["mail_outbox"],out,s);
-                    });
-                }
+            const auto origin = mail::baseUrl();
+            const bool verify = action == "request-verification";
+            Json::Value userQuery;
+            if (verify) {
+                userQuery = objectId(auth::require(req).id);
+            } else {
+                const auto email = validation::email(text(b, "email", 3, 254));
+                ensure(validation::validEmail(email), "Enter a valid email.");
+                userQuery["email"] = email;
             }
+            auto session = client->start_session();
+            session.with_transaction([&](mongocxx::client_session* s) {
+                const auto user = find(db["users"], userQuery, s);
+                if (user.isNull() || user.get("deleted", false).asBool() ||
+                    user.get("disabled", false).asBool() || (verify && user["emailVerified"].asBool())) return;
+                mail::queueAccountLink(db, *s, user["_id"]["$oid"].asString(), user["email"].asString(),
+                                       user.get("sessionVersion", 0).asInt(), verify ? "verify" : "reset", origin);
+            });
             return message("If the account is eligible, an email will arrive shortly. Check your inbox and spam folder.");
         }
         if(action=="verify" || action=="reset") {

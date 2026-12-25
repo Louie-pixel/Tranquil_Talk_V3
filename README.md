@@ -18,7 +18,7 @@ The launcher checks Docker, generates a signing key in a private `.env` if neede
 - Local development email inbox: http://localhost:8025
 - Readiness: http://localhost:8080/api/health
 
-Create an account, sign in and request verification from Account. Open the verification email in the **local test inbox** and confirm its link. Password recovery uses the same inbox. These development messages are captured locally, not delivered to real email addresses. No email-provider account is needed for this local flow.
+Create an account and open its verification link in the **local test inbox**. You can request another link from Account after signing in. An immediate repeat request keeps the first link valid. Password recovery uses the same inbox. These development messages are captured locally, not delivered to real email addresses. No email-provider account is needed for this local flow.
 
 Use `tools/start.ps1 -Port 8101` to choose another application port. `tools/status.ps1` checks services and API readiness. `tools/stop.ps1` stops services while preserving data volumes. These scripts require PowerShell 5.1 or later and Docker Compose v2. They do not install Docker or request administrative access.
 
@@ -93,7 +93,7 @@ Use standalone `compose.live.yaml` with a real domain, verified mail sender and 
 
 The development database remains a local baseline. The new production stack is an authenticated single-node replica set; host storage encryption, off-host backups, restore validation, retention and a privacy notice remain deployment responsibilities. Runtime refuses a standalone/non-writable database because booking and account workflows need transactions. No clinical-production certification, encryption-at-rest configuration, high availability or live public deployment is claimed.
 
-Patient aliases and omitted emails provide pseudonymity, not guaranteed anonymity from voice or disclosed information. Configured TURN calls use relay-only transport; real cross-network relay operation requires operator testing. There is no recording feature, but a peer may record externally. General invitation rooms remain shareable bearer capabilities, separate from participant-bound appointments.
+Patient aliases and omitted emails provide pseudonymity, not guaranteed anonymity from voice or disclosed information. Configured TURN calls use relay-only transport; real cross-network relay operation requires operator testing. There is no recording feature, but a peer may record externally. In a general invitation room, the server checks the invitation before the browser requests devices. Admitted guests receive the configured connection settings. A guest’s relay credentials expire with the invitation. Appointment rooms require a signed-in participant.
 
 Sign-in tokens remain in page memory. Reflection text and location searches are not persisted to accounts or browser storage. Signaling and rate limits remain single-instance; scaling needs shared signaling and edge throttling. Calls require HTTPS outside localhost. Appointment requests remain reserved until accepted/declined/cancelled; reminders, payments, recurring scheduling, data export and automated clinical matching are outside this build.
 
