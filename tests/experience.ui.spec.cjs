@@ -49,6 +49,9 @@ test('booking calendar and early waiting room reflow, keyboard operation, access
     await page.route('**/api/availability/**',r=>r.fulfill({json:{items:[{id:'slot-a',startAt:start},{id:'slot-b',startAt:start+1800}]}}));
     await login(page);await page.evaluate(id=>window.openBooking({id,name:'Fixture Professional',methods:['audio','video']}),id);await expect(page.locator('#booking-times [role=radio]')).toHaveCount(2);
     await page.locator('#booking-times [role=radio]').first().focus();await page.keyboard.press('ArrowRight');await expect(page.locator('#booking-times [role=radio]').nth(1)).toHaveAttribute('aria-checked','true');
+    const requestButton = page.getByRole('button', {name: 'Request this time', exact: true});
+    await expect(requestButton).toBeEnabled();
+    await requestButton.hover();
     let results=await new AxeBuilder({page}).include('#booking-dialog').withTags(['wcag2a','wcag2aa','wcag21aa']).analyze();expect(results.violations.map(v=>({id:v.id,nodes:v.nodes.map(n=>n.target)}))).toEqual([]);
     for(const width of [1280,390,320]){await page.setViewportSize({width,height:900});const box=await page.locator('#booking-dialog').boundingBox();expect(box.width).toBeLessThanOrEqual(width);expect(box.height).toBeLessThanOrEqual(900);await page.locator('#booking-dialog').evaluate(el=>{el.scrollTop=0;});await page.screenshot({path:`test-results/booking-${width}.png`});}
     await page.locator('#close-booking').click();await page.goto('/#appointments');await page.locator('#appointment-list').getByRole('button',{name:'Open waiting room',exact:true}).click();await page.getByRole('button',{name:'Check microphone',exact:true}).click();await expect(page.locator('#device-confirmation')).toBeVisible();await page.locator('#devices-ready').check();await expect(page.locator('#enter-consultation')).toBeDisabled();expect(joins).toBe(0);

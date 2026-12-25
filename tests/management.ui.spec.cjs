@@ -9,7 +9,7 @@ test.beforeEach(async({page})=>{
 async function login(page,role){
     await page.route('**/api/login',r=>r.fulfill({json:{id:'fixture-user',token:'fixture-token',role,emailVerified:true,developmentMailbox:true,expiresIn:3600}}));
     await page.goto('/');await page.locator('#auth-form [name="email"]').fill('fixture@example.com');await page.locator('#password').fill('test-only-password');await page.locator('#auth-submit').click();
-    await expect(page.locator('#home')).toBeVisible();await page.locator('#account-button').click();await expect(page.locator('#account')).toBeVisible();
+    await expect(page.locator('#home')).toBeVisible();await page.getByRole('navigation',{name:'Main navigation'}).getByRole('link',{name:'Account',exact:true}).click();await expect(page.locator('#account')).toBeVisible();
 }
 test('verified professionals can create, archive and restore their clinic listing',async({page})=>{
     let records=[],last;
@@ -39,5 +39,5 @@ test('an administrator publishes a real event through the account workspace',asy
     await login(page,'admin');await expect(page.locator('#event-management')).toBeVisible();const form=page.locator('#managed-event-form');
     await form.locator('[name="title"]').fill('Test community workshop');await form.locator('[name="description"]').fill('An event fixture for a supportive community conversation.');await form.locator('[name="location"]').fill('Test venue');await form.locator('[name="start"]').fill('2027-01-20T14:00');
     await form.getByRole('button',{name:'Save event',exact:true}).click();await expect(page.locator('#managed-event-status')).toHaveText('Community event saved.');expect(event.localStart).toBe('2027-01-20T14:00');expect(event.timeZone).toBeTruthy();
-    await page.locator('#app-menu summary').click();await page.getByRole('link',{name:'Community',exact:true}).click();await expect(page.locator('#event-list h3')).toHaveText('Test community workshop');
+    await page.getByRole('link',{name:'Community',exact:true}).click();await expect(page.locator('#event-list h3')).toHaveText('Test community workshop');
 });

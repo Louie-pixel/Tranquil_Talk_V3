@@ -5,15 +5,20 @@ test.beforeEach(async({page})=>{
     await page.route("**/api/experts**",r=>r.fulfill({json:{items:[],nextOffset:null}}));
     await page.route("**/api/login",r=>r.fulfill({json:{token:"fixture.token.signature",id:"patient-id",role:"patient",expiresIn:3600}}));
 });
-test("root opens sign-in, signup is a separate page, and login opens home with a keyboard-accessible dropdown",async({page})=>{
+test("root opens sign-in, signup is a separate page, and login opens home with persistent section links",async({page})=>{
     let registration;await page.route("**/api/register",r=>{registration=r.request().postDataJSON();return r.fulfill({status:201,json:{message:"Account created"}});});
     await page.goto("/");await expect(page.locator("#signin")).toBeVisible();await expect(page.locator("#home")).toBeHidden();
     await page.locator("#switch-auth").click();await expect(page.locator("#signup")).toBeVisible();await expect(page.locator("#signin")).toBeHidden();
     await page.locator('#signup-form [name="email"]').fill("new@example.com");await page.locator("#signup-password").fill("private-fixture-password");await page.locator("#signup-submit").click();
     await expect(page.locator("#signin")).toBeVisible();await expect(page.locator("#auth-status")).toContainText("Your account is ready");expect(registration.role).toBe("patient");
     await page.locator("#password").fill("private-fixture-password");await page.locator("#auth-submit").click();await expect(page.locator("#home")).toBeVisible();
-    const menu=page.locator("#app-menu");await menu.locator("summary").click();await expect(page.getByRole("link",{name:"Clinics",exact:true})).toBeVisible();await menu.press("Escape");expect(await menu.getAttribute("open")).toBe(null);
-    await menu.locator("summary").click();await page.getByRole("link",{name:"Clinics",exact:true}).click();await expect(page.locator("#care")).toBeVisible();expect(await menu.getAttribute("open")).toBe(null);
+    const tabs=page.getByRole("navigation",{name:"Main navigation"});
+    await expect(tabs.getByRole("link",{name:"Home",exact:true})).toHaveAttribute("aria-current","page");
+    const clinics=tabs.getByRole("link",{name:"Clinics",exact:true});
+    await clinics.focus();await page.keyboard.press("Enter");
+    await expect(page.locator("#care")).toBeVisible();
+    await expect(clinics).toHaveAttribute("aria-current","page");
+    await expect(tabs.getByRole("link",{name:"Home",exact:true})).not.toHaveAttribute("aria-current","page");
 });
 test("location permission starts clinic search immediately and shows distance-sorted modern cards",async({page,context})=>{
     await context.grantPermissions(["geolocation"]);await context.setGeolocation({latitude:-25.75,longitude:28.23});let params;
@@ -51,6 +56,6 @@ test("an old offline preview cannot fake a sign-in or an empty live clinic direc
     await page.locator('#auth-form [name="email"]').fill("test@example.com");await page.locator("#password").fill("fixture-password");await page.locator("#auth-submit").click();
     await expect(page.locator("#auth-status")).toContainText("not available");await expect(page.locator("#home")).toBeHidden();
     await page.locator("#preview-interface").click();await expect(page.locator("#home")).toBeVisible();expect(await page.evaluate(()=>account)).toBe(null);
-    await page.locator("#app-menu summary").click();await page.getByRole("link",{name:"Clinics",exact:true}).click();await page.locator("#clinic-query").fill("Pretoria");await page.getByRole("button",{name:"Find care",exact:true}).click();
+    await page.getByRole("link",{name:"Clinics",exact:true}).click();await page.locator("#clinic-query").fill("Pretoria");await page.getByRole("button",{name:"Find care",exact:true}).click();
     await expect(page.locator("#clinic-status")).toContainText("application server is not running");expect(searches).toBe(0);
 });

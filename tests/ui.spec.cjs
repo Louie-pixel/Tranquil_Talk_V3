@@ -12,7 +12,7 @@ async function login(page,role="patient"){
     await page.locator('#auth-form [name="email"]').fill("fixture@example.com");await page.locator("#password").fill("test-password-for-ui");await page.locator("#auth-submit").click();
     await expect(page.locator("#home")).toBeVisible();
 }
-async function navigate(page,label){await page.locator("#app-menu summary").click();await page.getByRole("link",{name:label,exact:true}).click();}
+async function navigate(page,label){await page.getByRole("link",{name:label,exact:true}).click();}
 test("sign-in is first; home, mobile navigation, safe articles and reflection work",async({page})=>{
     const errors=[];page.on("pageerror",e=>errors.push(e.message));
     for(const width of [1280,390]){

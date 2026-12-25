@@ -18,9 +18,9 @@ test("navigation isolates pages, supports history, and stays within mobile viewp
     const errors=[];page.on("pageerror",e=>errors.push(e.message));
     for(const width of [1440,390]){
         await page.setViewportSize({width,height:900});await page.goto("/");await login(page);await expect(page.locator("#home")).toBeVisible();
-        await page.locator("#app-menu summary").click();await page.getByRole("link",{name:"Appointments",exact:true}).click();await expect(page.locator("#appointments")).toBeVisible();await expect(page.locator("#home")).toBeHidden();
+        await page.getByRole("link",{name:"Appointments",exact:true}).click();await expect(page.locator("#appointments")).toBeVisible();await expect(page.locator("#home")).toBeHidden();
         await expect(page.locator("#appointments-status")).toContainText("0 appointments");
-        await page.locator("#app-menu summary").click();await page.getByRole("link",{name:"Resources",exact:true}).click();await expect(page.locator("#stories")).toBeVisible();await expect(page.locator("#experts")).toBeHidden();
+        await page.getByRole("link",{name:"Resources",exact:true}).click();await expect(page.locator("#stories")).toBeVisible();await expect(page.locator("#experts")).toBeHidden();
         await page.goBack();await expect(page.locator("#appointments")).toBeVisible();
         expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
         await page.screenshot({path:`test-results/appointments-${width}.png`,fullPage:true});

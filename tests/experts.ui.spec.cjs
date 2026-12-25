@@ -109,7 +109,7 @@ test("administrator reviews a version, must attest registry checking, and record
         approved=true;decisions++;return route.fulfill({json:{profile:{...pending,status:"approved",revision:3}}});
     });
     await page.goto("/");await login(page,"admin");
-    await page.locator("#app-menu summary").click();await page.locator("#verification-nav").click();
+    await page.locator("#verification-nav").click();
     await page.getByRole("button",{name:"Review application: Amara Test"}).click();
     await expect(page.locator("#review-detail")).toContainText("PRIVATE-456");
     await page.locator('#review-decision-form [name="note"]').fill("Matched the applicant registration details against the official register.");

@@ -9,7 +9,7 @@ function appRoute(){
     if(!["signin","signup","home","experts","care","connect","professional","verification","appointments","stories","events","account"].includes(page))page=account ? "home" : "signin";
     if(page==="home" && !account && !previewExploring)page="signin";if(account && ["signin","signup"].includes(page))page="home";if(page==="verification" && account?.role!=="admin")page="account";
     const entry=["signin","signup"].includes(page);document.body.dataset.screen=page;
-    $("app-menu").hidden=entry;$("account-button").hidden=entry;$("logout").hidden=entry || !account;$("auth-navigation").hidden=!entry;$("route-label").hidden=entry;
+    $("section-tabs").hidden=entry;$("account-button").hidden=entry || !!account;$("logout").hidden=entry || !account;$("auth-navigation").hidden=!entry;$("route-label").hidden=entry;
     document.querySelector("footer").hidden=entry;document.querySelector(".support-note").hidden=entry;
     for(const section of document.querySelectorAll("main > section"))section.hidden=section.id!==page;document.querySelector(".intro-strip").hidden=page!=="home";
     for(const link of document.querySelectorAll("nav a")){if(link.hash==="#"+page)link.setAttribute("aria-current","page");else link.removeAttribute("aria-current");}
@@ -282,6 +282,3 @@ setInterval(()=>{if(account && document.visibilityState==="visible" && document.
 window.addEventListener("tranquil-preferences",()=>{timeZone=careTime.zone();if($("booking-dialog").open)fillBookingSlots();if(account){appointmentCalendar.setDates(workspace.items.map(a=>a.startAt));renderAppointments();if(account.role==="expert")loadOwnSlots();}});
 // Media and location permissions are requested only after explicit user actions.
 appRoute();
-document.querySelectorAll("#app-menu nav a").forEach(link=>link.addEventListener("click",()=>{$("app-menu").open=false;}));
-document.addEventListener("click",event=>{if(!$("app-menu").contains(event.target))$("app-menu").open=false;});
-$("app-menu").addEventListener("keydown",event=>{if(event.key==="Escape"){$("app-menu").open=false;$("app-menu").querySelector("summary").focus();}});

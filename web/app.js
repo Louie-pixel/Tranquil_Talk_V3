@@ -34,8 +34,6 @@ function make(tag, text, className) {
     return node;
 }
 function renderAccount() {
-    $("account-button").textContent = !account ? "Sign in" : account.role === "admin" ? "Administrator" :
-        account.role === "expert" ? "Verified professional" : "Your account";
     $("logout").hidden = !account;
     $("publish-form").hidden = account?.role !== "expert";
     window.dispatchEvent(new CustomEvent("tranquil-account", {detail: account ? {id:account.id,role:account.role} : null}));
@@ -58,7 +56,7 @@ function openAuth() {
     for(const id of ["expert-dialog","booking-dialog"])if($(id)?.open)$(id).close();
     location.hash="signin";
 }
-$("account-button").addEventListener("click",()=>account ? location.hash="account" : openAuth());
+$("account-button").addEventListener("click",openAuth);
 $("logout").addEventListener("click",()=>{signOut();previewExploring=false;location.hash="signin";});
 $("auth-form").addEventListener("submit",async event=>{
     event.preventDefault();const button=$("auth-submit");if(button.disabled)return;button.disabled=true;
