@@ -55,13 +55,23 @@ inline std::thread start(std::atomic<bool>& running) {
                         if(response.first==drogon::ReqResult::Ok && response.second && response.second->statusCode()>=200 && response.second->statusCode()<300)
                             workflow::erase(db["mail_outbox"],owned);
                         else {
+                            // Log status only. Provider responses can include recipient addresses.
+                            if(response.first==drogon::ReqResult::Ok && response.second) {
+                                LOG_WARN << "Mail provider returned HTTP "
+                                         << static_cast<int>(response.second->statusCode());
+                            } else {
+                                LOG_WARN << "Mail provider request failed (transport result "
+                                         << static_cast<int>(response.first) << ")";
+                            }
                             if(appointment){item.removeMember("to");item.removeMember("text");item.removeMember("subject");}
                             const auto attempts=item.get("attempts",1).asInt();item["nextAttempt"]=workflow::now()+std::min(3600,30*(1<<std::min(attempts,7)));
                             if(attempts>=8)item["state"]="failed";
                             item.removeMember("lease");item.removeMember("leaseUntil");workflow::replace(db["mail_outbox"],owned,item);
                         }
                     }
-                }catch(const std::exception&){ /* No credentials, addresses or action links in logs. Retry later. */ }
+                }catch(const std::exception&){
+                    LOG_WARN << "Mail worker could not process the outbox. It will retry.";
+                }
             }
             for(int i=0;i<50 && running;++i)std::this_thread::sleep_for(std::chrono::milliseconds(100));
         }
